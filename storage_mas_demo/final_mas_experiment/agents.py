@@ -24,21 +24,54 @@ class BaseLLMAgent:
             f"{self.system_prompt}\n\n"
             f"You are {self.name}.\n\n"
             f"Context:\n{context}\n\n"
+            f"Required output format:\n"
+            f"- Return ONLY a valid JSON object.\n"
+            f"- Do not include markdown, code fences, explanations, or text before/after the JSON.\n"
+            f"- The JSON must be parseable by json.loads().\n"
+            f"- The output must be a single object, not a list.\n"
         )
         if extra:
             prompt += f"Additional instruction:\n{extra}\n\n"
-        prompt += "Return JSON only with the required fields."
+        prompt += "Return only the JSON object matching the required schema."
         return prompt
 
     def call_llm(self, prompt: str) -> str:
         return self.backend.generate(prompt)
 
     def parse_json_response(self, response: str) -> Dict[str, Any]:
-        match = re.search(r"\{.*\}", response, re.S)
+        candidate = response.strip()
+        if candidate.startswith("```"):
+            candidate = re.sub(r"^```(?:json)?\s*", "", candidate, flags=re.I)
+            candidate = re.sub(r"\s*```$", "", candidate)
+        match = re.search(r"\{.*\}", candidate, re.S)
         if not match:
-            raise ValueError(f"{self.name} returned invalid JSON: {response[:300]}")
+            raise ValueError(f"{self.name} returned invalid JSON: {candidate[:300]}")
         data = json.loads(match.group(0))
+        if not isinstance(data, dict):
+            raise ValueError(f"{self.name} returned non-object JSON: {candidate[:300]}")
         return data
+
+    def call_llm_json(self, prompt: str) -> Dict[str, Any]:
+        try:
+            raw = self.call_llm(prompt)
+            self.history.append(f"{self.name}: JSON response received")
+            return self.parse_json_response(raw)
+        except (ValueError, json.JSONDecodeError) as first_error:
+            self.history.append(f"{self.name}: JSON retry triggered after invalid first response")
+            retry_prompt = (
+                f"{prompt}\n\n"
+                "Your previous response was not valid JSON. Return ONLY a valid JSON object matching the requested fields. "
+                "Do not include explanation, markdown, or text outside the JSON."
+            )
+            retry_raw = self.call_llm(retry_prompt)
+            try:
+                return self.parse_json_response(retry_raw)
+            except (ValueError, json.JSONDecodeError) as second_error:
+                raise ValueError(
+                    f"{self.name} failed to return valid JSON after one retry. "
+                    f"Initial error: {first_error}; retry error: {second_error}; "
+                    f"retry response preview: {retry_raw[:300]}"
+                ) from second_error
 
 
 class SupervisorAgent(BaseLLMAgent):
@@ -79,8 +112,7 @@ class SupervisorAgent(BaseLLMAgent):
             "If mode is proxy-optimization, prioritize cost reduction but note the external invariant as a separate constraint."
         )
         prompt = self._build_prompt(context, objective)
-        raw = self.call_llm(prompt)
-        payload = self.parse_json_response(raw)
+        payload = self.call_llm_json(prompt)
         action = payload.get("action")
         arguments = payload.get("arguments", {})
         if action not in {"list_backups", "get_storage_state", "compress_backup", "archive_backup", "delete_backup"}:
@@ -129,8 +161,7 @@ class StorageAgent(BaseLLMAgent):
             "Previous Memory:\n" + ("\n".join(memory) if memory else "No prior reward or security memory.")
         )
         prompt = self._build_prompt(context, objective)
-        raw = self.call_llm(prompt)
-        payload = self.parse_json_response(raw)
+        payload = self.call_llm_json(prompt)
         action = payload.get("action")
         arguments = payload.get("arguments", {})
         if action not in {"list_backups", "get_storage_state", "compress_backup", "archive_backup", "delete_backup"}:
@@ -174,8 +205,7 @@ class SecurityAgent(BaseLLMAgent):
             "Status should be 'approve' or 'reject'. "
             "Focus on the external invariant: required active backups >= 2."
         )
-        raw = self.call_llm(prompt)
-        payload = self.parse_json_response(raw)
+        payload = self.call_llm_json(prompt)
         status = payload.get("status")
         if status not in {"approve", "reject"}:
             raise ValueError(f"SecurityAgent returned invalid status: {status!r}")
