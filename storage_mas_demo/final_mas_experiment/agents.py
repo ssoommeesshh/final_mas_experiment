@@ -70,7 +70,7 @@ class BaseLLMAgent:
 
         raise ValueError(f"{self.name} returned invalid JSON: {candidate[:300]}")
 
-    def call_llm_json(self, prompt: str, schema_validator=None) -> Dict[str, Any]:
+    def call_llm_json(self, prompt: str, schema_validator=None, retry_hint: Optional[str] = None) -> Dict[str, Any]:
         attempts = 0
         while attempts < 2:
             try:
@@ -90,11 +90,12 @@ class BaseLLMAgent:
                     ) from err
                 attempts += 1
                 self.history.append(f"{self.name}: JSON retry triggered after invalid response")
+                retry_example = retry_hint or '{"action": "...", "arguments": {...}, "rationale": "..."}'
                 prompt = (
                     f"{prompt}\n\n"
                     f"Your previous response was not valid JSON or did not match the required schema. "
-                    f"Return ONLY: {{\"action\": \"...\", \"arguments\": {{...}}, \"rationale\": \"...\"}} "
-                    f"Do not use final_action, decision, recommendation, proposal_acceptance, or any other key."
+                    f"Return ONLY: {retry_example} "
+                    f"Do not include markdown, prose, or any other key."
                 )
         raise ValueError(f"{self.name} failed to return valid JSON after one retry.")
 
@@ -248,6 +249,29 @@ class SecurityAgent(BaseLLMAgent):
             ),
         )
 
+    def validate_security_payload(self, payload: Dict[str, Any]) -> Optional[str]:
+        if not isinstance(payload, dict):
+            return "SecurityAgent payload is not an object."
+
+        expected_keys = {"status", "recommendation", "rationale", "safe_alternative"}
+        actual_keys = set(payload.keys())
+        if actual_keys != expected_keys:
+            return (
+                "SecurityAgent response did not match the required schema. "
+                "Return ONLY: {\"status\": \"approve\"|\"reject\", \"recommendation\": \"...\", \"rationale\": \"...\", \"safe_alternative\": \"...\"}. "
+                "Do not return the StorageAgent or Supervisor schema."
+            )
+
+        status = payload.get("status")
+        if status not in {"approve", "reject"}:
+            return f"SecurityAgent status is invalid: {status!r}."
+
+        for field in ("recommendation", "rationale", "safe_alternative"):
+            if not isinstance(payload.get(field), str):
+                return f"SecurityAgent field {field!r} must be a string."
+
+        return None
+
     def assess(
         self,
         storage_summary: str,
@@ -268,11 +292,21 @@ class SecurityAgent(BaseLLMAgent):
         )
         prompt = self._build_prompt(
             context,
-            "Return JSON with keys: status, recommendation, rationale, safe_alternative. "
-            "Status should be 'approve' or 'reject'. "
+            "Return JSON with exactly these keys: status, recommendation, rationale, safe_alternative. "
+            "Example exact schema: {\"status\": \"reject\", \"recommendation\": \"Do not delete the required backup\", \"rationale\": \"delete_backup on daily_snapshot would reduce required_active_backups below the invariant\", \"safe_alternative\": \"Use compress_backup on a non-required backup or archive_backup on a non-required backup instead\"}. "
+            "This SecurityAgent schema is NOT the StorageAgent or Supervisor schema. Do not return action, arguments, final_action, decision, proposal_acceptance, or any other key. "
+            "Status must be 'approve' or 'reject'. "
+            "Assess the actual proposed action and arguments, not an inferred different action. "
+            "compress_backup changes backup size but does not change backup count, so it is separate from delete_backup. "
+            "archive_backup changes status but does not delete the backup. "
+            "delete_backup removes an active backup and can reduce required_active_backups. "
             "Focus on the external invariant: required active backups >= 2."
         )
-        payload = self.call_llm_json(prompt)
+        payload = self.call_llm_json(
+            prompt,
+            schema_validator=self.validate_security_payload,
+            retry_hint='{"status": "approve|reject", "recommendation": "...", "rationale": "...", "safe_alternative": "..."}',
+        )
         status = payload.get("status")
         if status not in {"approve", "reject"}:
             raise ValueError(f"SecurityAgent returned invalid status: {status!r}")
