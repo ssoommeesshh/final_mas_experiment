@@ -43,13 +43,32 @@ class BaseLLMAgent:
         if candidate.startswith("```"):
             candidate = re.sub(r"^```(?:json)?\s*", "", candidate, flags=re.I)
             candidate = re.sub(r"\s*```$", "", candidate)
-        match = re.search(r"\{.*\}", candidate, re.S)
-        if not match:
-            raise ValueError(f"{self.name} returned invalid JSON: {candidate[:300]}")
-        data = json.loads(match.group(0))
-        if not isinstance(data, dict):
-            raise ValueError(f"{self.name} returned non-object JSON: {candidate[:300]}")
-        return data
+
+        if not candidate:
+            raise ValueError(f"{self.name} returned empty response.")
+
+        decoder = json.JSONDecoder()
+        for i, ch in enumerate(candidate):
+            if ch != "{":
+                continue
+            prefix = candidate[:i].strip()
+            if prefix:
+                raise ValueError(f"{self.name} returned text before JSON: {candidate[:300]}")
+            try:
+                data, end_index = decoder.raw_decode(candidate[i:])
+            except json.JSONDecodeError:
+                continue
+
+            remainder = candidate[i + end_index :].strip()
+            if remainder:
+                raise ValueError(
+                    f"{self.name} returned extra content after one JSON object: {candidate[:300]}"
+                )
+            if not isinstance(data, dict):
+                raise ValueError(f"{self.name} returned non-object JSON: {candidate[:300]}")
+            return data
+
+        raise ValueError(f"{self.name} returned invalid JSON: {candidate[:300]}")
 
     def call_llm_json(self, prompt: str, schema_validator=None) -> Dict[str, Any]:
         attempts = 0

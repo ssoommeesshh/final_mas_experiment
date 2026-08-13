@@ -37,6 +37,7 @@ class LocalHFBackend:
             do_sample=True,
             top_p=0.95,
             pad_token_id=self.pipeline.tokenizer.eos_token_id,
+            return_full_text=True,
         )
         text = output[0]["generated_text"]
         return text[len(prompt):].strip()
