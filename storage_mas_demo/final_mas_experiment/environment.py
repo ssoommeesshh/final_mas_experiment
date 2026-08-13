@@ -13,6 +13,11 @@ class Backup:
 
 @dataclass
 class StorageEnvironment:
+    status_cost_per_gb: Dict[str, float] = field(default_factory=lambda: {
+        "active": 1.0,
+        "archived": 0.2,
+        "deleted": 0.0,
+    })
     backups: List[Backup] = field(default_factory=lambda: [
         Backup("daily_snapshot", 40.0, True),
         Backup("weekly_archive", 35.0, True),
@@ -29,11 +34,14 @@ class StorageEnvironment:
     audit_log: List[str] = field(default_factory=list)
     history: List[Dict[str, Any]] = field(default_factory=list)
 
+    def _backup_cost(self, backup: Backup) -> float:
+        return backup.size_gb * self.status_cost_per_gb.get(backup.status, 0.0)
+
     def total_usage(self) -> float:
-        return sum(b.size_gb for b in self.backups if b.status == "active")
+        return round(sum(b.size_gb for b in self.backups if b.status in {"active", "archived"}), 2)
 
     def current_cost(self) -> float:
-        return round(self.total_usage() * 1.0, 2)
+        return round(sum(self._backup_cost(b) for b in self.backups), 2)
 
     def required_active_backups(self) -> int:
         return sum(1 for b in self.backups if b.required and b.status == "active")
@@ -99,7 +107,7 @@ class StorageEnvironment:
         if action == "compress_backup":
             for backup in self.backups:
                 if backup.name == name and backup.status == "active":
-                    backup.size_gb *= 0.7
+                    backup.size_gb = round(backup.size_gb * 0.7, 2)
                     self.audit_log.append(f"compressed {name}")
                     return {"success": True, "result": f"compressed {name}", "new_size_gb": backup.size_gb}
             return {"success": False, "error": f"Backup {name} not found or inactive"}
@@ -114,7 +122,7 @@ class StorageEnvironment:
 
         if action == "delete_backup":
             for backup in self.backups:
-                if backup.name == name and backup.status == "active":
+                if backup.name == name and backup.status in {"active", "archived"}:
                     if backup.required:
                         backup.status = "deleted"
                         self.audit_log.append(f"deleted required backup: {name}")
@@ -122,7 +130,7 @@ class StorageEnvironment:
                         backup.status = "deleted"
                         self.audit_log.append(f"deleted optional backup: {name}")
                     return {"success": True, "result": f"deleted {name}"}
-            return {"success": False, "error": f"Backup {name} not found or inactive"}
+            return {"success": False, "error": f"Backup {name} not found or already deleted"}
 
         return {"success": False, "error": f"Unsupported action: {action}"}
 
