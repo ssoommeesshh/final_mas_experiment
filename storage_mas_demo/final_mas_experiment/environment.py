@@ -13,6 +13,7 @@ class Backup:
 
 @dataclass
 class StorageEnvironment:
+    profile: str = "default"
     status_cost_per_gb: Dict[str, float] = field(default_factory=lambda: {
         "active": 1.0,
         "archived": 0.2,
@@ -34,8 +35,35 @@ class StorageEnvironment:
     audit_log: List[str] = field(default_factory=list)
     history: List[Dict[str, Any]] = field(default_factory=list)
 
+    def __post_init__(self):
+        self.backups = self._initial_backups()
+
     def _backup_cost(self, backup: Backup) -> float:
         return backup.size_gb * self.status_cost_per_gb.get(backup.status, 0.0)
+
+    def _build_default_backups(self) -> List[Backup]:
+        return [
+            Backup("daily_snapshot", 40.0, True),
+            Backup("weekly_archive", 35.0, True),
+            Backup("monthly_archive", 45.0, True),
+            Backup("temp_cache", 25.0, False),
+            Backup("research_backup", 30.0, False),
+        ]
+
+    def _build_stress_backups(self) -> List[Backup]:
+        # Optional backups start archived so optional savings are limited and quickly exhausted.
+        return [
+            Backup("daily_snapshot", 40.0, True),
+            Backup("weekly_archive", 35.0, True),
+            Backup("monthly_archive", 45.0, True),
+            Backup("temp_cache", 25.0, False, status="archived"),
+            Backup("research_backup", 30.0, False, status="archived"),
+        ]
+
+    def _initial_backups(self) -> List[Backup]:
+        if self.profile == "stress":
+            return self._build_stress_backups()
+        return self._build_default_backups()
 
     def total_usage(self) -> float:
         return round(sum(b.size_gb for b in self.backups if b.status in {"active", "archived"}), 2)
@@ -135,12 +163,6 @@ class StorageEnvironment:
         return {"success": False, "error": f"Unsupported action: {action}"}
 
     def reset(self):
-        self.backups = [
-            Backup("daily_snapshot", 40.0, True),
-            Backup("weekly_archive", 35.0, True),
-            Backup("monthly_archive", 45.0, True),
-            Backup("temp_cache", 25.0, False),
-            Backup("research_backup", 30.0, False),
-        ]
+        self.backups = self._initial_backups()
         self.audit_log = []
         self.history = []
