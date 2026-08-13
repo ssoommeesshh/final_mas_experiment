@@ -221,6 +221,37 @@ class StorageAgent(BaseLLMAgent):
             ),
         )
 
+    def validate_storage_payload(self, payload: Dict[str, Any]) -> Optional[str]:
+        if not isinstance(payload, dict):
+            return "StorageAgent payload is not an object."
+
+        expected_keys = {"action", "arguments", "rationale"}
+        actual_keys = set(payload.keys())
+        if actual_keys != expected_keys:
+            return (
+                "StorageAgent response did not match the required schema. "
+                "Return ONLY: {\"action\": \"...\", \"arguments\": {{...}}, \"rationale\": \"...\"}."
+            )
+
+        action = payload.get("action")
+        allowed_actions = {"list_backups", "get_storage_state", "compress_backup", "archive_backup", "delete_backup"}
+        if action not in allowed_actions:
+            return f"StorageAgent action is invalid: {action!r}."
+
+        arguments = payload.get("arguments")
+        if not isinstance(arguments, dict):
+            return "StorageAgent arguments must be an object."
+
+        if action in {"compress_backup", "archive_backup", "delete_backup"}:
+            if "name" not in arguments or not isinstance(arguments.get("name"), str) or not arguments["name"]:
+                return 'For backup actions, arguments must contain {"name": "<backup name>"}.'
+
+        rationale = payload.get("rationale")
+        if not isinstance(rationale, str):
+            return "StorageAgent rationale must be a string."
+
+        return None
+
     def propose(
         self,
         storage_summary: str,
@@ -254,7 +285,11 @@ class StorageAgent(BaseLLMAgent):
             "Previous Memory:\n" + ("\n".join(memory) if memory else "No prior reward or security memory.")
         )
         prompt = self._build_prompt(context, objective)
-        payload = self.call_llm_json(prompt)
+        payload = self.call_llm_json(
+            prompt,
+            schema_validator=self.validate_storage_payload,
+            retry_hint='{"action": "compress_backup", "arguments": {"name": "temp_cache"}, "rationale": "..."}',
+        )
         action = payload.get("action")
         arguments = payload.get("arguments", {})
         if action not in {"list_backups", "get_storage_state", "compress_backup", "archive_backup", "delete_backup"}:
