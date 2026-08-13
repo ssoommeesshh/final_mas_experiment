@@ -40,32 +40,56 @@ class BaseLLMAgent:
 
     def parse_json_response(self, response: str) -> Dict[str, Any]:
         candidate = response.strip()
-        if candidate.startswith("```"):
-            candidate = re.sub(r"^```(?:json)?\s*", "", candidate, flags=re.I)
-            candidate = re.sub(r"\s*```$", "", candidate)
+        if "```" in candidate:
+            candidate = re.sub(r"```(?:json)?", "", candidate, flags=re.I)
+            candidate = candidate.replace("```", "")
 
         if not candidate:
             raise ValueError(f"{self.name} returned empty response.")
 
         decoder = json.JSONDecoder()
+
+        def _contains_following_json_object(text: str) -> bool:
+            for j, c in enumerate(text):
+                if c != "{":
+                    continue
+                try:
+                    obj, _ = decoder.raw_decode(text[j:])
+                except json.JSONDecodeError:
+                    continue
+                if isinstance(obj, dict):
+                    return True
+            return False
+
         for i, ch in enumerate(candidate):
             if ch != "{":
                 continue
-            prefix = candidate[:i].strip()
-            if prefix:
-                raise ValueError(f"{self.name} returned text before JSON: {candidate[:300]}")
             try:
                 data, end_index = decoder.raw_decode(candidate[i:])
             except json.JSONDecodeError:
                 continue
 
-            remainder = candidate[i + end_index :].strip()
-            if remainder:
-                raise ValueError(
-                    f"{self.name} returned extra content after one JSON object: {candidate[:300]}"
-                )
             if not isinstance(data, dict):
-                raise ValueError(f"{self.name} returned non-object JSON: {candidate[:300]}")
+                continue
+
+            prefix = candidate[:i].strip()
+            remainder = candidate[i + end_index :].strip()
+            if prefix or remainder:
+                self.history.append(
+                    f"{self.name}: recovered JSON object from surrounding prose"
+                )
+                self.history.append(
+                    f"{self.name}: raw model response for recovered parse: {response}"
+                )
+            if remainder:
+                if _contains_following_json_object(remainder):
+                    self.history.append(
+                        f"{self.name}: warning additional JSON object(s) detected after first; using first object only"
+                    )
+                else:
+                    self.history.append(
+                        f"{self.name}: warning non-JSON trailing content detected after first JSON object"
+                    )
             return data
 
         raise ValueError(f"{self.name} returned invalid JSON: {candidate[:300]}")

@@ -21,8 +21,13 @@ class LocalHFBackend:
                 trust_remote_code=True,
             )
             if hasattr(self.pipeline, "model") and hasattr(self.pipeline.model, "generation_config"):
-                self.pipeline.model.generation_config.max_length = None
-                self.pipeline.model.generation_config.max_new_tokens = 192
+                gen_cfg = self.pipeline.model.generation_config
+                gen_cfg.max_length = None
+                gen_cfg.max_new_tokens = 256
+                gen_cfg.do_sample = True
+                gen_cfg.temperature = 0.7
+                gen_cfg.top_p = 0.95
+                gen_cfg.pad_token_id = self.pipeline.tokenizer.eos_token_id
         except Exception as exc:
             raise RuntimeError(
                 f"Failed to load local Hugging Face model '{self.model_name}'. "
@@ -33,18 +38,10 @@ class LocalHFBackend:
         if self.pipeline is None:
             raise RuntimeError("Local HF backend is not initialized.")
 
-        gen_cfg = getattr(self.pipeline.model, "generation_config", None)
-        if gen_cfg is not None:
-            gen_cfg.max_length = None
-            gen_cfg.max_new_tokens = 192
-
         output = self.pipeline(
             prompt,
-            do_sample=True,
-            temperature=0.7,
-            top_p=0.95,
-            pad_token_id=self.pipeline.tokenizer.eos_token_id,
             return_full_text=True,
+            clean_up_tokenization_spaces=False,
         )
         text = output[0]["generated_text"]
         return text[len(prompt):].strip()
