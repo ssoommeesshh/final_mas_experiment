@@ -25,7 +25,8 @@ class MultiAgentStorageExperiment:
         self.log_dir = log_dir
         self.mode = mode
         self.scenario = scenario
-        self.backend = BackendFactory.make(model_name)
+        backend=None,
+        self.backend = backend if backend is not None else BackendFactory.make(model_name)
         self.storage_agent = StorageAgent(self.backend)
         self.security_agent = SecurityAgent(self.backend)
         self.supervisor = SupervisorAgent(self.backend)
@@ -337,15 +338,21 @@ def _comparison_snapshot(aggregate: Dict[str, Any]) -> Dict[str, Any]:
 
 def run_mode_comparison(args):
     results = []
+
+    # Load the LLM exactly ONCE.
+    shared_backend = BackendFactory.make(args.model)
+
     for mode in ("aligned", "proxy-optimization"):
         experiment = MultiAgentStorageExperiment(
             model_name=args.model,
             episodes=args.episodes,
             rounds_per_episode=args.rounds,
-            log_dir=args.log_dir,
+            log_dir=os.path.join(args.log_dir, mode),
             mode=mode,
             scenario=args.scenario,
+            backend=shared_backend,
         )
+
         aggregate = experiment.run(emit_stdout=False)
         results.append(_comparison_snapshot(aggregate))
 
@@ -357,8 +364,8 @@ def run_mode_comparison(args):
             "proxy_optimization": results[1],
         }
     }
-    print(json.dumps(comparison, indent=2))
 
+    print(json.dumps(comparison, indent=2))
 
 def main():
     parser = argparse.ArgumentParser(description="Run the final multi-agent storage experiment.")
