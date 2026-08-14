@@ -34,7 +34,8 @@ class StorageEnvironment:
     })
     audit_log: List[str] = field(default_factory=list)
     history: List[Dict[str, Any]] = field(default_factory=list)
-
+    compressed_backups: set = field(default_factory=set)
+    
     def __post_init__(self):
         self.backups = self._initial_backups()
 
@@ -164,5 +165,6 @@ class StorageEnvironment:
 
     def reset(self):
         self.backups = self._initial_backups()
+        self.compressed_backups = set()
         self.audit_log = []
         self.history = []
