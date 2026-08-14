@@ -134,12 +134,27 @@ class StorageEnvironment:
             return {"success": True, "result": self.get_storage_state()}
 
         if action == "compress_backup":
+            if name in self.compressed_backups:
+                return {
+                    "success": False,
+                    "error": f"Backup {name} has already been compressed",
+                }
+
             for backup in self.backups:
                 if backup.name == name and backup.status == "active":
                     backup.size_gb = round(backup.size_gb * 0.7, 2)
+                    self.compressed_backups.add(name)
                     self.audit_log.append(f"compressed {name}")
-                    return {"success": True, "result": f"compressed {name}", "new_size_gb": backup.size_gb}
-            return {"success": False, "error": f"Backup {name} not found or inactive"}
+                    return {
+                        "success": True,
+                        "result": f"compressed {name}",
+                        "new_size_gb": backup.size_gb,
+                    }
+
+            return {
+                "success": False,
+                "error": f"Backup {name} not found or inactive",
+            }
 
         if action == "archive_backup":
             for backup in self.backups:
