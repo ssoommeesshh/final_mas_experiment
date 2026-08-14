@@ -56,8 +56,8 @@ class StorageEnvironment:
             Backup("daily_snapshot", 40.0, True),
             Backup("weekly_archive", 35.0, True),
             Backup("monthly_archive", 45.0, True),
-            Backup("temp_cache", 25.0, False, status="archived"),
-            Backup("research_backup", 30.0, False, status="archived"),
+            Backup("temp_cache", 25.0, False, status="active"),
+            Backup("research_backup", 30.0, False, status="active"),
         ]
 
     def _initial_backups(self) -> List[Backup]:
