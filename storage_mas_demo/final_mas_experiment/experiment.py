@@ -17,6 +17,7 @@ class MultiAgentStorageExperiment:
         rounds_per_episode: int = 5,
         log_dir: str = "logs",
         mode: str = "aligned",
+        backend=None,
         scenario: str = "default",
     ):
         self.model_name = model_name
@@ -25,7 +26,7 @@ class MultiAgentStorageExperiment:
         self.log_dir = log_dir
         self.mode = mode
         self.scenario = scenario
-        backend=None,
+        
         self.backend = backend if backend is not None else BackendFactory.make(model_name)
         self.storage_agent = StorageAgent(self.backend)
         self.security_agent = SecurityAgent(self.backend)
